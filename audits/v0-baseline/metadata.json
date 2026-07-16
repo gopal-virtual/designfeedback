@@ -1,0 +1,21 @@
+{
+  "version": 0,
+  "label": "baseline",
+  "date": "2026-07-16",
+  "app": "StatPecker",
+  "app_url": "https://app.statpecker.com",
+  "pages": [
+    {"slug": "welcome", "url": "/welcome", "label": "Landing / Welcome"},
+    {"slug": "projects", "url": "/projects", "label": "Projects Dashboard"},
+    {"slug": "embeds-list", "url": "/projects/{id}", "label": "Embeds List"},
+    {"slug": "editor", "url": "/embed-edit/{id}", "label": "Embed Editor"}
+  ],
+  "screenshots": [
+    "screenshots/welcome.png",
+    "screenshots/projects.png",
+    "screenshots/embeds-list.png",
+    "screenshots/editor.png"
+  ],
+  "posthog_pull_date": "2026-07-16",
+  "notes": "Initial baseline capture before any design changes. PostHog data shows 19 users/7d, 10 returning/30d, only 1 pricing page view."
+}
