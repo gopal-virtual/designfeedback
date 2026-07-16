@@ -30,6 +30,27 @@ import datetime
 import urllib.request
 import urllib.error
 
+# ---------------------------------------------------------------------------
+# Load .env file from the project root (no external dependencies needed).
+# ---------------------------------------------------------------------------
+ENV_FILE = os.path.join(os.path.dirname(__file__), "..", ".env")
+
+def load_dotenv(path):
+    """Read key=value pairs from a .env file into os.environ."""
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key, value = key.strip(), value.strip().strip("\"'")
+            if value:  # only set if non-empty
+                os.environ.setdefault(key, value)
+
+load_dotenv(ENV_FILE)
+
 API_KEY = os.environ.get("POSTHOG_API_KEY")
 PROJECT_ID = os.environ.get("POSTHOG_PROJECT_ID")
 HOST = os.environ.get("POSTHOG_HOST", "https://us.posthog.com")
@@ -59,6 +80,7 @@ QUERIES = {
         SELECT event, count() as c
         FROM events
         WHERE timestamp > now() - INTERVAL 7 DAY
+          AND event NOT LIKE '$%'
         GROUP BY event
         ORDER BY c DESC
         LIMIT 15
@@ -71,36 +93,37 @@ QUERIES = {
         WHERE timestamp > now() - INTERVAL 7 DAY
     """,
 
-    # Query-to-visual funnel: how many AI queries vs. exports?
-    "query_vs_export_last_7d": """
+    # Key custom events — track the product-specific actions
+    "product_events_last_7d": """
         SELECT event, count() as c
         FROM events
         WHERE timestamp > now() - INTERVAL 7 DAY
-          AND event IN ('ai_query_submitted', 'visual_exported', 'embed_copied',
-                        'csv_uploaded', 'project_created', 'template_selected')
+          AND event NOT LIKE '$%'
         GROUP BY event
         ORDER BY c DESC
-        LIMIT 10
+        LIMIT 20
     """,
 
-    # Retention signal: users who came back more than once
+    # Retention signal: users who came back on more than one distinct day
     "returning_users_last_30d": """
-        SELECT count(DISTINCT person_id) as returning_users
-        FROM events
-        WHERE timestamp > now() - INTERVAL 30 DAY
-        GROUP BY person_id
-        HAVING count(DISTINCT toDate(timestamp)) > 1
+        SELECT count() as returning_users
+        FROM (
+            SELECT person_id
+            FROM events
+            WHERE timestamp > now() - INTERVAL 30 DAY
+            GROUP BY person_id
+            HAVING count(DISTINCT toDate(timestamp)) > 1
+        )
     """,
 
-    # Conversion: free-to-paid signals
-    "upgrade_events_last_30d": """
-        SELECT event, count() as c
+    # Page-level engagement: which pages get the most views?
+    "top_pages_last_7d": """
+        SELECT properties.$current_url as page, count() as views
         FROM events
-        WHERE timestamp > now() - INTERVAL 30 DAY
-          AND event IN ('upgrade_clicked', 'payment_initiated', 'payment_completed',
-                        'pricing_page_viewed')
-        GROUP BY event
-        ORDER BY c DESC
+        WHERE timestamp > now() - INTERVAL 7 DAY
+          AND event = '$pageview'
+        GROUP BY page
+        ORDER BY views DESC
         LIMIT 10
     """,
 }
