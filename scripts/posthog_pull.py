@@ -11,16 +11,14 @@ writes to a local file.
 
 SETUP
 -----
-1. Create a Personal API key in PostHog:
-   Settings -> Personal API keys -> create new
-2. Set the three env vars below (don't hardcode the key in this file).
-3. Edit APP_CONFIG and QUERIES below to match your app.
+1. Copy .env.example to .env and fill in your PostHog credentials.
+2. Edit APP_CONFIG and QUERIES below to match your app.
+3. Run:  python3 scripts/posthog_pull.py
+   Or:   ./run.sh pull
 
-    export POSTHOG_API_KEY="phx_..."
-    export POSTHOG_PROJECT_ID="12345"
-    export POSTHOG_HOST="https://us.posthog.com"   # or your self-hosted URL
-
-    python3 scripts/posthog_pull.py
+FLAGS
+-----
+    --dry-run    Validate credentials and test connectivity without writing to file.
 """
 
 import os
@@ -31,10 +29,24 @@ import urllib.request
 import urllib.error
 
 # ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.normpath(os.path.join(SCRIPT_DIR, ".."))
+ENV_FILE = os.path.join(PROJECT_ROOT, ".env")
+ENV_EXAMPLE = os.path.join(PROJECT_ROOT, ".env.example")
+
+FACTS_FILE = os.path.join(PROJECT_ROOT, "facts", "usage-insights.md")
+
+# Placeholder values that indicate the user hasn't configured .env yet
+PLACEHOLDER_VALUES = {
+    "POSTHOG_API_KEY": "phx_your_personal_read_only_key",
+    "POSTHOG_PROJECT_ID": "your_project_id",
+}
+
+# ---------------------------------------------------------------------------
 # Load .env file from the project root (no external dependencies needed).
 # ---------------------------------------------------------------------------
-ENV_FILE = os.path.join(os.path.dirname(__file__), "..", ".env")
-
 def load_dotenv(path):
     """Read key=value pairs from a .env file into os.environ."""
     if not os.path.isfile(path):
@@ -49,15 +61,70 @@ def load_dotenv(path):
             if value:  # only set if non-empty
                 os.environ.setdefault(key, value)
 
-load_dotenv(ENV_FILE)
 
-API_KEY = os.environ.get("POSTHOG_API_KEY")
-PROJECT_ID = os.environ.get("POSTHOG_PROJECT_ID")
-HOST = os.environ.get("POSTHOG_HOST", "https://us.posthog.com")
+def err(msg):
+    """Print an error message and exit."""
+    print(f"\n❌ {msg}\n", file=sys.stderr)
+    sys.exit(1)
 
-FACTS_FILE = os.path.join(
-    os.path.dirname(__file__), "..", "facts", "usage-insights.md"
-)
+
+def warn(msg):
+    """Print a warning."""
+    print(f"⚠️  {msg}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------------------
+# Validate environment before doing anything
+# ---------------------------------------------------------------------------
+def validate_env():
+    """Check .env and credentials. Returns (api_key, project_id, host)."""
+    # Check .env exists
+    if not os.path.isfile(ENV_FILE):
+        fix = "cp .env.example .env" if os.path.isfile(ENV_EXAMPLE) else "create a .env file"
+        err(
+            f".env file not found.\n"
+            f"  Fix: {fix}\n"
+            f"  Then fill in your PostHog credentials.\n"
+            f"  See: PostHog → Settings → Personal API keys"
+        )
+
+    load_dotenv(ENV_FILE)
+
+    api_key = os.environ.get("POSTHOG_API_KEY", "")
+    project_id = os.environ.get("POSTHOG_PROJECT_ID", "")
+    host = os.environ.get("POSTHOG_HOST", "https://us.posthog.com")
+
+    # Check for missing values
+    if not api_key:
+        err(
+            "POSTHOG_API_KEY is not set in .env.\n"
+            "  Fix: Open .env and add your API key.\n"
+            "  Get one at: PostHog → Settings → Personal API keys\n"
+            "  Make sure it has 'Query → Read' permission scope."
+        )
+    if not project_id:
+        err(
+            "POSTHOG_PROJECT_ID is not set in .env.\n"
+            "  Fix: Open .env and add your project ID.\n"
+            "  Find it at: PostHog → Settings → Project → Project ID"
+        )
+
+    # Check for placeholder values
+    if api_key == PLACEHOLDER_VALUES["POSTHOG_API_KEY"]:
+        err(
+            "POSTHOG_API_KEY still has the placeholder value.\n"
+            "  Fix: Replace it in .env with your actual PostHog API key.\n"
+            "  Get one at: PostHog → Settings → Personal API keys"
+        )
+    if project_id == PLACEHOLDER_VALUES["POSTHOG_PROJECT_ID"]:
+        err(
+            "POSTHOG_PROJECT_ID still has the placeholder value.\n"
+            "  Fix: Replace it in .env with your actual project ID.\n"
+            "  Find it at: PostHog → Settings → Project → Project ID"
+        )
+
+    return api_key, project_id, host
+
 
 # ---------------------------------------------------------------------------
 # APP CONFIG — change this when switching to a different app.
@@ -129,24 +196,69 @@ QUERIES = {
 }
 
 
-def run_query(hogql: str) -> dict:
-    url = f"{HOST}/api/projects/{PROJECT_ID}/query/"
+def run_query(hogql: str, api_key: str, project_id: str, host: str) -> dict:
+    """Execute a HogQL query against PostHog. Returns parsed JSON response."""
+    url = f"{host}/api/projects/{project_id}/query/"
     payload = json.dumps({"query": {"kind": "HogQLQuery", "query": hogql}}).encode()
     req = urllib.request.Request(
         url,
         data=payload,
         method="POST",
         headers={
-            "Authorization": f"Bearer {API_KEY}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
     )
     try:
-        with urllib.request.urlopen(req) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
-        print(f"HTTP error querying PostHog: {e.code} {e.read().decode()}", file=sys.stderr)
-        sys.exit(1)
+        body = ""
+        try:
+            body = e.read().decode()[:300]
+        except Exception:
+            pass
+
+        if e.code == 401:
+            err(
+                "PostHog returned 401 Unauthorized.\n"
+                "  Your API key is invalid or expired.\n"
+                "  Fix: Create a new API key at PostHog → Settings → Personal API keys\n"
+                "       Make sure it has 'Query → Read' permission scope.\n"
+                "       Then update POSTHOG_API_KEY in .env."
+            )
+        elif e.code == 404:
+            err(
+                "PostHog returned 404 Not Found.\n"
+                "  Your Project ID is likely incorrect.\n"
+                "  Fix: Check your project ID at PostHog → Settings → Project → Project ID\n"
+                "       Then update POSTHOG_PROJECT_ID in .env."
+            )
+        elif e.code == 429:
+            err(
+                "PostHog returned 429 Too Many Requests.\n"
+                "  You've hit the API rate limit.\n"
+                "  Fix: Wait a few minutes and try again."
+            )
+        else:
+            err(f"PostHog HTTP error {e.code}.\n  Response: {body}")
+
+    except urllib.error.URLError as e:
+        err(
+            f"Can't reach PostHog at {host}.\n"
+            f"  Error: {e.reason}\n"
+            "  Fix: Check your internet connection.\n"
+            "       Verify POSTHOG_HOST in .env is correct (default: https://us.posthog.com)."
+        )
+    except json.JSONDecodeError:
+        err("PostHog returned invalid JSON. The API may be temporarily down — try again later.")
+
+
+def test_connectivity(api_key: str, project_id: str, host: str):
+    """Run a trivial query to verify credentials work."""
+    print("  Testing PostHog connection...", end=" ", flush=True)
+    run_query("SELECT 1", api_key, project_id, host)
+    print("✅")
 
 
 def format_result(name: str, result: dict) -> str:
@@ -163,30 +275,49 @@ def format_result(name: str, result: dict) -> str:
 
 
 def main():
-    if not API_KEY or not PROJECT_ID:
-        print(
-            "Missing POSTHOG_API_KEY or POSTHOG_PROJECT_ID env vars.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    import argparse
+    parser = argparse.ArgumentParser(description="Pull usage data from PostHog")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Validate credentials and test connectivity without writing to file")
+    args = parser.parse_args()
 
+    # Validate environment
+    api_key, project_id, host = validate_env()
+
+    # Test connectivity first
+    test_connectivity(api_key, project_id, host)
+
+    if args.dry_run:
+        print("\n✅ Dry run passed — credentials are valid and PostHog is reachable.")
+        print(f"   Would append to: {FACTS_FILE}")
+        sys.exit(0)
+
+    # Run all queries
     date_str = datetime.date.today().isoformat()
     sections = [f"## Pull: {date_str} — {APP_CONFIG['name']} ({APP_CONFIG['url']})\n"]
 
     for name, hogql in QUERIES.items():
-        result = run_query(hogql)
+        print(f"  Running query: {name}...", end=" ", flush=True)
+        result = run_query(hogql, api_key, project_id, host)
         sections.append(format_result(name, result))
         sections.append("")
+        print("✅")
 
     sections.append("_Read: (fill in interpretation here)_\n")
     sections.append("---\n")
 
     block = "\n".join(sections)
 
+    # Ensure facts directory exists
+    facts_dir = os.path.dirname(FACTS_FILE)
+    if not os.path.isdir(facts_dir):
+        os.makedirs(facts_dir, exist_ok=True)
+        warn(f"Created missing directory: {facts_dir}")
+
     with open(FACTS_FILE, "a", encoding="utf-8") as f:
         f.write("\n" + block + "\n")
 
-    print(f"Appended pull for {date_str} to {FACTS_FILE}")
+    print(f"\n✅ Appended pull for {date_str} to {FACTS_FILE}")
 
 
 if __name__ == "__main__":

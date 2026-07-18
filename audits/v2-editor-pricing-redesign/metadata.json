@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "label": "editor-pricing-redesign",
+  "date": "2026-07-18",
+  "app": "StatPecker",
+  "app_url": "https://app.statpecker.com",
+  "pages": [
+    {
+      "slug": "welcome",
+      "url": "/welcome",
+      "label": "Landing / Welcome"
+    },
+    {
+      "slug": "projects",
+      "url": "/projects",
+      "label": "Projects Dashboard"
+    },
+    {
+      "slug": "embeds-list",
+      "url": "/projects/{id}",
+      "label": "Embeds List"
+    },
+    {
+      "slug": "editor",
+      "url": "/embed-edit/{id}",
+      "label": "Embed Editor"
+    },
+    {
+      "slug": "pricing",
+      "url": "/pricing",
+      "label": "Pricing"
+    }
+  ],
+  "screenshots": [
+    "screenshots/welcome.png",
+    "screenshots/projects.png",
+    "screenshots/editor.png",
+    "screenshots/pricing.png"
+  ],
+  "capture_mode": "paper-mcp-export",
+  "notes": "v2 designs exported from Paper.design canvas at 2x. New artboards: Embed Editor redesign (progressive disclosure, AI onboarding prompts) and Pricing Page redesign (simple two-plan layout). Welcome and Projects carry forward from v1."
+}

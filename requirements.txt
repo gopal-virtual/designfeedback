@@ -1,0 +1,6 @@
+# This project uses Python 3.8+ stdlib only — no external packages required.
+# This file exists to make that explicit and prevent "where's the requirements file?" confusion.
+#
+# Optional: for automated screenshot capture (./run.sh audit --capture):
+#   pip install playwright
+#   playwright install chromium
